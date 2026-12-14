@@ -1,0 +1,7 @@
+# Original backup — contains a hardcoded API key, do not commit
+main
+
+# Local tooling / OS files
+.DS_Store
+Thumbs.db
+*.log

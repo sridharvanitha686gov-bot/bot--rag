@@ -320,6 +320,24 @@
         .tool-button:hover { color: var(--indigo); border-color: #c7d2fe; background: #eef2ff; }
         .tool-button .material-symbols-outlined { font-size: 18px; }
         .tool-button.active { color: #fff; border-color: transparent; background: linear-gradient(135deg, var(--indigo), var(--violet)); }
+        .live-button.active { background: linear-gradient(135deg, #059669, #0ea5e9); }
+        .live-badge {
+            display: inline-flex; align-items: center; gap: 5px; margin-top: 8px; padding: 4px 8px;
+            font-size: 0.68rem; font-weight: 600; color: #047857; background: #ecfdf5;
+            border: 1px solid #a7f3d0; border-radius: 999px;
+        }
+        .live-badge .material-symbols-outlined { font-size: 14px; }
+        .grounding-sources { margin-top: 10px; padding-top: 8px; border-top: 1px dashed #cbd5e1; }
+        .grounding-sources-title { margin: 0 0 6px; font-size: 0.69rem; font-weight: 700; color: #475569; }
+        .grounding-links { display: flex; flex-wrap: wrap; gap: 6px; }
+        .grounding-link {
+            display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 4px 8px;
+            font-size: 0.69rem; color: #1d4ed8; text-decoration: none; background: #eff6ff;
+            border: 1px solid #bfdbfe; border-radius: 999px;
+        }
+        .grounding-link:hover { background: #dbeafe; text-decoration: underline; }
+        .grounding-link span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
+        .grounding-queries { margin: 6px 0 0; font-size: 0.67rem; color: var(--muted); line-height: 1.4; }
         .image-options { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
         .image-options[hidden] { display: none; }
         .image-options select {
@@ -457,7 +475,7 @@
                 <div class="brand-avatar" aria-hidden="true"><span class="material-symbols-outlined">auto_awesome</span></div>
                 <div class="brand-text">
                     <span class="brand-title">AI&amp;DS ai bot</span>
-                    <span class="brand-status"><i class="status-dot" aria-hidden="true"></i>Gemini chat · free images</span>
+                    <span class="brand-status"><i class="status-dot" aria-hidden="true"></i>Gemini chat · live web · free images</span>
                 </div>
             </div>
             <div class="header-actions">
@@ -509,11 +527,13 @@
                 <section class="welcome" id="welcome">
                     <div class="welcome-orb" aria-hidden="true"><span class="material-symbols-outlined">auto_awesome</span></div>
                     <h1>How can I help?</h1>
-                    <p>Chat, drop in files, or switch to Image mode to create pictures — images need no API key.</p>
+                                        <p>Chat, drop in files, generate images, ground answers in your <strong>Knowledge base</strong>, or turn on <strong>Live</strong> for real-time web data.</p>
                     <div class="chips">
                         <button class="chip" type="button" data-prompt="Explain quantum computing in simple terms.">Explain a concept</button>
                         <button class="chip" type="button" data-prompt="Write a Python function that reverses a string, with a short explanation.">Write some code</button>
                         <button class="chip" type="button" data-mode="image" data-prompt="A futuristic city at sunset, cinematic lighting, highly detailed.">Generate an image</button>
+                        <button class="chip" type="button" data-action="live" data-prompt="What are the latest AI news headlines today? Give sources.">Live web search</button>
+                        <button class="chip" type="button" data-action="rag">Use my documents</button>
                     </div>
                 </section>
             </div>
@@ -529,6 +549,9 @@
                 </label>
                 <button class="tool-button" id="imageModeButton" type="button" aria-pressed="false" title="Toggle image generation">
                     <span class="material-symbols-outlined" aria-hidden="true">image</span>Image
+                </button>
+                <button class="tool-button live-button" id="liveModeButton" type="button" aria-pressed="false" title="Toggle live web data (Google Search grounding)">
+                    <span class="material-symbols-outlined" aria-hidden="true">travel_explore</span>Live
                 </button>
                 <div class="image-options" id="imageOptions" hidden>
                     <label class="visually-hidden" for="imageModelSelect">Image model</label>
@@ -637,6 +660,7 @@
         }
         let lastImageAttempt = 0;
         let mode = 'chat';
+        let liveMode = false;
         let isStreaming = false;
         /** @type {{name:string,type:string,size:number,data:string,isImage:boolean,url:string|null}[]} */
         let attachments = [];
@@ -936,11 +960,35 @@
 
         // ---- API calls ----------------------------------------------------
 
-        async function* streamReply(contents) {
+        function normalizeGrounding(meta) {
+            if (!meta) return null;
+            const chunks = Array.isArray(meta.groundingChunks) ? meta.groundingChunks : [];
+            const sources = [];
+            const seen = new Set();
+            chunks.forEach((chunk) => {
+                const uri = chunk?.web?.uri;
+                if (!uri || seen.has(uri)) return;
+                seen.add(uri);
+                sources.push({ uri, title: chunk.web.title || uri });
+            });
+            const queries = Array.isArray(meta.webSearchQueries) ? meta.webSearchQueries.filter(Boolean) : [];
+            if (!sources.length && !queries.length) return null;
+            return { sources, queries };
+        }
+
+        async function* streamReply(contents, { live = false } = {}) {
+            const body = { contents };
+            if (live) {
+                body.tools = [{ google_search: {} }];
+                body.systemInstruction = {
+                    parts: [{ text: `You are a helpful assistant with access to live web data from Google Search. Use current web results for time-sensitive questions (news, prices, weather, scores, "today/latest/current"). State the date when useful, be specific, and do not guess when results are unclear. Today's date is ${new Date().toDateString()}.` }],
+                };
+            }
+
             const res = await fetch(chatEndpoint(), {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ contents }),
+                body: JSON.stringify(body),
             });
 
             if (!res.ok) {
@@ -953,6 +1001,7 @@
             const reader = res.body.getReader();
             const decoder = new TextDecoder();
             let buffer = '';
+            let grounding = null;
 
             while (true) {
                 const { done, value } = await reader.read();
@@ -967,12 +1016,15 @@
                     if (!payload || payload === '[DONE]') continue;
                     try {
                         const json = JSON.parse(payload);
-                        const parts = json.candidates?.[0]?.content?.parts ?? [];
+                        const candidate = json.candidates?.[0];
+                        const parts = candidate?.content?.parts ?? [];
                         const text = parts.filter((p) => p.text && !p.thought).map((p) => p.text).join('');
-                        if (text) yield text;
+                        if (candidate?.groundingMetadata) grounding = normalizeGrounding(candidate.groundingMetadata);
+                        if (text) yield { text };
                     } catch { /* skip partial events */ }
                 }
             }
+            if (grounding) yield { grounding };
         }
 
         async function fetchImage(url) {
@@ -1400,10 +1452,24 @@
             imageModeButton.classList.toggle('active', image);
             imageModeButton.setAttribute('aria-pressed', String(image));
             imageOptions.hidden = !image;
+            if (image && liveMode) setLiveMode(false);
             messageInput.placeholder = image
                 ? 'Describe the image you want to create...'
-                : 'Ask anything, or describe an image...';
+                : (liveMode ? 'Ask about news, prices, weather, scores... (live web)' : 'Ask anything, or describe an image...');
             messageInput.focus();
+        }
+
+        function setLiveMode(next) {
+            liveMode = Boolean(next);
+            liveModeButton.classList.toggle('active', liveMode);
+            liveModeButton.setAttribute('aria-pressed', String(liveMode));
+            if (liveMode && mode === 'image') setMode('chat');
+            if (mode !== 'image') {
+                messageInput.placeholder = liveMode
+                    ? 'Ask about news, prices, weather, scores... (live web)'
+                    : 'Ask anything, or describe an image...';
+            }
+            if (liveMode) showToast('Live web mode on: answers will use Google Search.');
         }
 
         function resetChat() {
@@ -1470,22 +1536,39 @@
                     history.push({ role: 'user', parts: modelParts });
                     trimHistory();
                     let full = '';
+                    let grounding = null;
                     const streamNode = document.createTextNode('');
                     bubble.appendChild(streamNode);
-                    for await (const chunk of streamReply(history)) {
+                    if (liveMode) showToast('Fetching live web data...');
+                    for await (const event of streamReply(history, { live: liveMode })) {
+                        if (event.grounding) { grounding = event.grounding; continue; }
+                        if (!event.text) continue;
                         if (bubble.classList.contains('loading')) bubble.classList.remove('loading');
-                        full += chunk;
-                        streamNode.appendData(chunk);
+                        full += event.text;
+                        streamNode.appendData(event.text);
                         scrollToBottom(false);
                     }
                     bubble.classList.remove('loading');
                     history.push({ role: 'model', parts: [{ text: full }] });
                     trimHistory();
                     if (full) {
-                        const suffix = ragSources.length
-                            ? `\n\n<div class="rag-used">Sources used: ${ragSources.map((s) => escapeHtml(s)).join(', ')}</div>`
-                            : '';
-                        bubble.innerHTML = renderMarkdown(full) + suffix;
+                        const extras = [];
+                        if (liveMode) extras.push('<div class="live-badge"><span class="material-symbols-outlined" aria-hidden="true">travel_explore</span>Live web data</div>');
+                        if (ragSources.length) {
+                            extras.push(`<div class="rag-used">Knowledge base: ${ragSources.map((s) => escapeHtml(s)).join(', ')}</div>`);
+                        }
+                        if (grounding?.sources?.length) {
+                            const links = grounding.sources.map((s) => {
+                                const title = escapeHtml(s.title || s.uri);
+                                const host = escapeHtml((() => { try { return new URL(s.uri).hostname.replace(/^www\./, ''); } catch { return s.uri; } })());
+                                return `<a class="grounding-link" href="${escapeHtml(s.uri)}" target="_blank" rel="noopener noreferrer"><span>${title}</span><small>${host}</small></a>`;
+                            }).join('');
+                            const queries = grounding.queries?.length
+                                ? `<p class="grounding-queries">Searches: ${grounding.queries.map((q) => escapeHtml(q)).join(' ? ')}</p>`
+                                : '';
+                            extras.push(`<div class="grounding-sources"><p class="grounding-sources-title">Live sources</p><div class="grounding-links">${links}</div>${queries}</div>`);
+                        }
+                        bubble.innerHTML = renderMarkdown(full) + extras.join('');
                         bubble.style.whiteSpace = 'normal';
                     } else {
                         bubble.textContent = '(empty response)';
@@ -1531,6 +1614,7 @@
 
         fileInput.addEventListener('change', (e) => { addFiles(e.target.files); fileInput.value = ''; });
         imageModeButton.addEventListener('click', () => setMode(mode === 'image' ? 'chat' : 'image'));
+        liveModeButton.addEventListener('click', () => setLiveMode(!liveMode));
         imageModelSelect.addEventListener('change', () => {
             imageModel = imageModelSelect.value || DEFAULT_IMAGE_MODEL;
             try { localStorage.setItem(IMAGE_MODEL_STORAGE, imageModel); } catch { /* ignore */ }
@@ -1547,6 +1631,12 @@
             if (chip.dataset.action === 'rag') {
                 openRagPanel();
                 ragFileInput.click();
+                return;
+            }
+            if (chip.dataset.action === 'live') {
+                setLiveMode(true);
+                messageInput.value = chip.dataset.prompt || chip.textContent;
+                sendMessage();
                 return;
             }
             if (chip.dataset.mode) setMode(chip.dataset.mode);
@@ -1612,6 +1702,10 @@
         loadRag();
         renderRag();
         messageInput.focus();
+    </script>
+</body>
+</html>
+nput.focus();
     </script>
 </body>
 </html>

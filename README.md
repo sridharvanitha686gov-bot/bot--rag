@@ -1,6 +1,6 @@
 # kce_bot
 
-Single-file Gemini chat app (`index.html`) with file attachments, image generation, and a client-side RAG knowledge base. The original file is kept untouched as `main`.
+Single-file AI chat app (`index.html`) with Gemini/Groq chat, file attachments, image generation, a client-side RAG knowledge base, and live Google Search grounding. The original file is kept untouched as `main`.
 
 ## Run
 
@@ -14,8 +14,8 @@ If port 5173 is already taken on your machine, 5174 works the same way.
 
 ## Features
 
-- Streaming Gemini chat with markdown, copy, timestamps, and auto-scroll.
-- **Live web mode:** toggle **Live** to ground answers with Google Search (Gemini grounding) for current news/prices/weather/scores, with source links.
+- Streaming chat with **Gemini** or **Groq**, with markdown, copy, timestamps, and auto-scroll.
+- **Live web mode:** toggle **Live** to ground answers with Google Search (Gemini grounding) for current news/prices/weather/scores, with source links. Live always uses Gemini grounding, even when Groq is selected for normal chat.
 - Attach images/PDFs/text files to a message (button, drag-and-drop, or paste), up to 8 files / 10 MB each.
 - Image generation with a model picker, aspect ratio, and 1K/2K size controls.
 - **RAG (knowledge base):** add your documents/notes, and the app retrieves the most relevant chunks locally to ground chat answers on them (with cited source names).
@@ -60,9 +60,15 @@ Paid models (need a key with credits): Nano Banana 3 / 2.1, 3.1 Flash Lite Image
 
 ## Chat / Live web data
 
-Chat uses Gemini (`gemini-2.5-flash`). Add a Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey) under the key icon.
+Under the key icon, choose a **chat provider**:
+
+- **Gemini** (`gemini-2.5-flash`): add a key from [Google AI Studio](https://aistudio.google.com/apikey).
+- **Groq**: add a key (`gsk_...`) from [Groq Console](https://console.groq.com/keys) and pick a model (Llama 3.3 70B, Llama 3.1 8B, GPT OSS 120B/20B, Qwen3.8 27B).
+
+Both providers stream responses and support attachments and RAG context. Stored provider, model, and keys live only in `localStorage`; nothing is hardcoded.
 
 - **Live mode** sends the chat request with Gemini Google Search grounding (`google_search` tool), so responses can use current web results.
+- Live mode always uses Gemini grounding. If Groq is selected for normal chat, a Gemini key is still required when Live is on.
 - When grounding is returned, the message shows a **Live web data** badge, clickable source links, and the search queries used.
 - Live mode is for chat; image generation mode is separate. RAG context and Live mode can be used together.
 

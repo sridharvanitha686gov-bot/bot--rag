@@ -595,21 +595,39 @@
             <p class="input-hint">Enter to send · Shift+Enter for a new line · drop files anywhere in the chat</p>
         </form>
 
-        <div class="key-gate" id="keyGate" role="dialog" aria-modal="true" aria-labelledby="keyTitle" hidden>
+                <div class="key-gate" id="keyGate" role="dialog" aria-modal="true" aria-labelledby="keyTitle" hidden>
             <div class="key-card">
                 <div class="key-icon" aria-hidden="true"><span class="material-symbols-outlined">lock</span></div>
-                <h2 id="keyTitle">API keys</h2>
-                <p>Keys stay in this browser only. Chat needs a Gemini key; images work without one, or add your own Pollinations key for unlimited images.</p>
+                <h2 id="keyTitle">API keys &amp; chat provider</h2>
+                <p>Keys stay in this browser only. Pick a chat provider and add its key. Images work without a key (or add a Pollinations key).</p>
                 <form id="keyForm">
-                    <label class="field-label" for="keyInput">Gemini key — chat</label>
+                    <label class="field-label" for="providerSelect">Chat provider</label>
+                    <select id="providerSelect">
+                        <option value="gemini">Gemini</option>
+                        <option value="groq">Groq</option>
+                    </select>
+
+                    <label class="field-label" for="keyInput">Gemini API key <span class="optional">(chat / Live web)</span></label>
                     <input id="keyInput" type="password" autocomplete="off" spellcheck="false" placeholder="AIza..." />
-                    <label class="field-label" for="imageKeyInput">Pollinations key — images <span class="optional">(optional)</span></label>
+
+                    <label class="field-label" for="groqKeyInput">Groq API key <span class="optional">(chat)</span></label>
+                    <input id="groqKeyInput" type="password" autocomplete="off" spellcheck="false" placeholder="gsk_..." />
+                    <label class="field-label" for="groqModelSelect">Groq model</label>
+                    <select id="groqModelSelect">
+                        <option value="llama-3.3-70b-versatile">Llama 3.3 70B Versatile</option>
+                        <option value="llama-3.1-8b-instant">Llama 3.1 8B Instant</option>
+                        <option value="openai/gpt-oss-120b">GPT OSS 120B</option>
+                        <option value="openai/gpt-oss-20b">GPT OSS 20B (fastest)</option>
+                        <option value="qwen/qwen3.8-27b">Qwen3.8 27B (preview)</option>
+                    </select>
+                    <p class="field-note">Get a Groq key at <a href="https://console.groq.com/keys" target="_blank" rel="noopener noreferrer">console.groq.com/keys</a>. Live web search uses Gemini grounding, so it needs a Gemini key.</p>
+
+                    <label class="field-label" for="imageKeyInput">Pollinations key ? images <span class="optional">(optional)</span></label>
                     <input id="imageKeyInput" type="password" autocomplete="off" spellcheck="false" placeholder="sk_..." />
                     <p class="key-error" id="keyError" role="alert" hidden></p>
                     <p class="field-note">
                         No key? Images still work at 1 per 45s.
                         <a href="https://enter.pollinations.ai/keys" target="_blank" rel="noopener noreferrer">Get a free image API key</a>.
-                        A Pollinations key starts with <code>sk_</code> — don't paste a model name here.
                     </p>
                     <div class="key-actions">
                         <button type="button" class="secondary" id="keyCancel">Cancel</button>
@@ -619,7 +637,7 @@
             </div>
         </div>
 
-        <div class="toast" id="toast" role="status" hidden></div>
+<div class="toast" id="toast" role="status" hidden></div>
     </div>
 
     <script type="module">
@@ -633,13 +651,17 @@
             console.warn('pdf.js unavailable; PDF RAG disabled.', e);
         }
 
-        // Both keys stay in this browser only.
-        // Chat: Gemini. Images: Pollinations (works keyless with a free-tier limit;
-        // an optional sk_ key unlocks the keyed endpoint and paid models).
+        // Keys stay in this browser only (localStorage). Never hardcoded.
+        // Chat: Gemini or Groq. Images: Pollinations (keyless free tier, optional sk_ key).
         const KEY_STORAGE = 'kce_gemini_api_key';
+        const GROQ_KEY_STORAGE = 'kce_groq_api_key';
+        const PROVIDER_STORAGE = 'kce_chat_provider';
+        const GROQ_MODEL_STORAGE = 'kce_groq_model';
         const IMAGE_KEY_STORAGE = 'kce_pollinations_key';
         const IMAGE_MODEL_STORAGE = 'kce_image_model';
         const CHAT_MODEL = 'gemini-2.5-flash';
+        const GROQ_DEFAULT_MODEL = 'llama-3.3-70b-versatile';
+        const GROQ_ENDPOINT = 'https://api.groq.com/openai/v1/chat/completions';
         const MAX_HISTORY_MESSAGES = 20;
         const MAX_FILE_BYTES = 10 * 1024 * 1024;
         const MAX_FILES = 8;
@@ -651,6 +673,9 @@
         const isValidImageKey = (value) => /^sk_\S{8,}$/.test(value);
 
         let apiKey = localStorage.getItem(KEY_STORAGE) || '';
+        let groqApiKey = localStorage.getItem(GROQ_KEY_STORAGE) || '';
+        let chatProvider = localStorage.getItem(PROVIDER_STORAGE) || 'gemini';
+        let groqModel = localStorage.getItem(GROQ_MODEL_STORAGE) || GROQ_DEFAULT_MODEL;
         let imageApiKey = localStorage.getItem(IMAGE_KEY_STORAGE) || '';
         let imageModel = localStorage.getItem(IMAGE_MODEL_STORAGE) || DEFAULT_IMAGE_MODEL;
         // Drop invalid values saved by mistake instead of sending them as a key.
@@ -658,6 +683,7 @@
             imageApiKey = '';
             try { localStorage.removeItem(IMAGE_KEY_STORAGE); } catch { /* ignore */ }
         }
+        if (chatProvider !== 'gemini' && chatProvider !== 'groq') chatProvider = 'gemini';
         let lastImageAttempt = 0;
         let mode = 'chat';
         let liveMode = false;
@@ -682,6 +708,9 @@
         const keyGate = document.getElementById('keyGate');
         const keyForm = document.getElementById('keyForm');
         const keyInput = document.getElementById('keyInput');
+        const groqKeyInput = document.getElementById('groqKeyInput');
+        const groqModelSelect = document.getElementById('groqModelSelect');
+        const providerSelect = document.getElementById('providerSelect');
         const imageKeyInput = document.getElementById('imageKeyInput');
         const keyError = document.getElementById('keyError');
         const keyCancel = document.getElementById('keyCancel');
@@ -721,7 +750,7 @@
         const ragStatus = document.getElementById('ragStatus');
         const ragCount = document.getElementById('ragCount');
 
-        const chatEndpoint = () =>
+        const geminiEndpoint = () =>
             `https://generativelanguage.googleapis.com/v1beta/models/${CHAT_MODEL}:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`;
         // Images use Pollinations. The public keyless host is used when there is no
         // sk_ key; a valid key switches to the keyed host (and paid models).
@@ -976,16 +1005,17 @@
             return { sources, queries };
         }
 
-        async function* streamReply(contents, { live = false } = {}) {
+        async function* streamGemini(contents, { live = false, systemText = '' } = {}) {
             const body = { contents };
+            const systemParts = [];
+            if (systemText) systemParts.push({ text: systemText });
             if (live) {
                 body.tools = [{ google_search: {} }];
-                body.systemInstruction = {
-                    parts: [{ text: `You are a helpful assistant with access to live web data from Google Search. Use current web results for time-sensitive questions (news, prices, weather, scores, "today/latest/current"). State the date when useful, be specific, and do not guess when results are unclear. Today's date is ${new Date().toDateString()}.` }],
-                };
+                systemParts.push({ text: `You have access to live web data from Google Search grounding. Use current web results for time-sensitive questions (news, prices, weather, scores, "today/latest/current"). State the date when useful, lean on the grounded sources, and do not guess when results are unclear. Today's date is ${new Date().toDateString()}.` });
             }
+            if (systemParts.length) body.systemInstruction = { parts: systemParts };
 
-            const res = await fetch(chatEndpoint(), {
+            const res = await fetch(geminiEndpoint(), {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(body),
@@ -1028,6 +1058,104 @@
                 }
             }
             if (grounding) yield { grounding };
+        }
+
+        function historyToOpenAIMessages(systemText) {
+            const messages = [];
+            const sys = (systemText || '').trim();
+            if (sys) messages.push({ role: 'system', content: sys });
+            history.slice(-MAX_HISTORY_MESSAGES).forEach((msg) => {
+                const role = msg.role === 'model' ? 'assistant' : 'user';
+                const parts = msg.parts || [];
+                const textParts = parts.filter((p) => typeof p.text === 'string').map((p) => p.text);
+                const images = parts.filter((p) => {
+                    const d = p.inlineData || p.inline_data;
+                    const mt = d?.mimeType || d?.mime_type || '';
+                    return d?.data && String(mt).startsWith('image/');
+                });
+                if (images.length) {
+                    const content = [];
+                    const text = textParts.join('\n').trim();
+                    if (text) content.push({ type: 'text', text });
+                    images.forEach((p) => {
+                        const d = p.inlineData || p.inline_data;
+                        const mt = d.mimeType || d.mime_type || 'image/png';
+                        content.push({ type: 'image_url', image_url: { url: `data:${mt};base64,${d.data}` } });
+                    });
+                    messages.push({ role, content: content.length ? content : '' });
+                } else {
+                    messages.push({ role, content: textParts.join('\n') });
+                }
+            });
+            return messages;
+        }
+
+        async function* streamGroq({ systemText = '' } = {}) {
+            const body = {
+                model: groqModel,
+                messages: historyToOpenAIMessages(systemText),
+                stream: true,
+                temperature: 0.7,
+            };
+            const res = await fetch(GROQ_ENDPOINT, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${groqApiKey}`,
+                },
+                body: JSON.stringify(body),
+            });
+            if (!res.ok) {
+                let detail = '';
+                try {
+                    const j = await res.json();
+                    detail = j?.error?.message || j?.message || '';
+                } catch { /* ignore */ }
+                throw new Error(detail || `Groq request failed (HTTP ${res.status})`);
+            }
+            if (!res.body) throw new Error('Streaming is not supported in this browser.');
+            const reader = res.body.getReader();
+            const decoder = new TextDecoder();
+            let buffer = '';
+            while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                buffer += decoder.decode(value, { stream: true });
+                const lines = buffer.split('\n');
+                buffer = lines.pop() || '';
+                for (const line of lines) {
+                    const trimmed = line.trim();
+                    if (!trimmed.startsWith('data:')) continue;
+                    const payload = trimmed.slice(5).trim();
+                    if (!payload || payload === '[DONE]') continue;
+                    try {
+                        const json = JSON.parse(payload);
+                        const delta = json?.choices?.[0]?.delta?.content;
+                        if (typeof delta === 'string' && delta) yield { text: delta };
+                    } catch { /* skip partial */ }
+                }
+            }
+        }
+
+        async function* streamReply(contents, { live = false, ragContext = '' } = {}) {
+            const systemText = ragContext || '';
+            if (live) {
+                // "Perfect live model": real-time web answers use Gemini Google Search grounding.
+                // If Groq is selected for normal chat, Live still routes through Gemini grounding
+                // when a Gemini key exists (Groq has no Google Search grounding tool).
+                if (!apiKey) {
+                    throw new Error('Live web mode needs a Gemini API key (for Google Search grounding). Add a Gemini key in settings, or turn Live off to use Groq.');
+                }
+                yield* streamGemini(contents, { live: true, systemText });
+                return;
+            }
+            if (chatProvider === 'groq') {
+                if (!groqApiKey) throw new Error('Groq API key missing. Open settings and add a Groq key (gsk_...).');
+                yield* streamGroq({ systemText });
+                return;
+            }
+            if (!apiKey) throw new Error('Gemini API key missing. Open settings and add a Gemini key.');
+            yield* streamGemini(contents, { live: false, systemText });
         }
 
         async function fetchImage(url) {
@@ -1240,6 +1368,17 @@
             ].join('\n');
         }
 
+        function buildRagSystemText(context) {
+            if (!context) return '';
+            return [
+                'Use the following knowledge-base excerpts when relevant. If the answer is not supported by the excerpts, say so clearly.',
+                'When you use an excerpt, mention the source name naturally.',
+                '',
+                'Knowledge base excerpts:',
+                context,
+            ].join('\n');
+        }
+
         function ragStats() {
             const chunks = ragDocs.reduce((n, d) => n + d.chunks.length, 0);
             const chars = ragDocs.reduce((n, d) => n + d.text.length, 0);
@@ -1413,12 +1552,14 @@
         // ---- Key gate & mode ---------------------------------------------
 
         function openKeyGate() {
+            providerSelect.value = chatProvider;
             keyInput.value = apiKey;
+            groqKeyInput.value = groqApiKey;
+            groqModelSelect.value = groqModel;
             imageKeyInput.value = imageApiKey;
             keyError.hidden = true;
             keyGate.hidden = false;
-            keyInput.focus();
-            keyInput.select();
+            (chatProvider === 'groq' ? groqKeyInput : keyInput).focus();
         }
 
         function closeKeyGate() {
@@ -1428,25 +1569,47 @@
 
         function saveKey() {
             const gemini = keyInput.value.trim();
+            const groq = groqKeyInput.value.trim();
             const images = imageKeyInput.value.trim();
+            const provider = providerSelect.value === 'groq' ? 'groq' : 'gemini';
+            const selectedGroqModel = groqModelSelect.value || GROQ_DEFAULT_MODEL;
             keyError.hidden = true;
 
             if (images && !isValidImageKey(images)) {
-                keyError.textContent = 'That does not look like a Pollinations key. Keys start with "sk_" — create one at enter.pollinations.ai/keys. (A model name here will be rejected.)';
+                keyError.textContent = 'That does not look like a Pollinations key. Keys start with "sk_".';
                 keyError.hidden = false;
                 imageKeyInput.focus();
                 imageKeyInput.select();
                 return;
             }
-            if (!gemini && !images) { keyInput.focus(); return; }
+            if (provider === 'groq' && !groq) {
+                keyError.textContent = 'Add a Groq API key (starts with gsk_) to use Groq chat.';
+                keyError.hidden = false;
+                groqKeyInput.focus();
+                return;
+            }
+            if (provider === 'gemini' && !gemini && !images) {
+                keyError.textContent = 'Add a Gemini API key to use Gemini chat (or save an image key).';
+                keyError.hidden = false;
+                keyInput.focus();
+                return;
+            }
 
+            chatProvider = provider;
             apiKey = gemini;
+            groqApiKey = groq;
+            groqModel = selectedGroqModel;
             imageApiKey = images;
             try {
-                localStorage.setItem(KEY_STORAGE, gemini);
-                localStorage.setItem(IMAGE_KEY_STORAGE, images);
+                localStorage.setItem(PROVIDER_STORAGE, chatProvider);
+                localStorage.setItem(KEY_STORAGE, apiKey);
+                localStorage.setItem(GROQ_KEY_STORAGE, groqApiKey);
+                localStorage.setItem(GROQ_MODEL_STORAGE, groqModel);
+                localStorage.setItem(IMAGE_KEY_STORAGE, imageApiKey);
             } catch { /* storage may be blocked */ }
+            updateBrand();
             closeKeyGate();
+            showToast(chatProvider === 'groq' ? `Groq chat ready (${groqModel}).` : 'Gemini chat ready.');
         }
 
         function setMode(next) {
@@ -1462,17 +1625,35 @@
             messageInput.focus();
         }
 
+        function updateBrand() {
+            const brand = document.querySelector('.brand-status');
+            if (!brand) return;
+            const chatName = chatProvider === 'groq' ? `Groq (${groqModel})` : 'Gemini';
+            brand.innerHTML = `<i class="status-dot" aria-hidden="true"></i>${chatName} \u00b7 live web \u00b7 free images`;
+        }
+
         function setLiveMode(next) {
             liveMode = Boolean(next);
             liveModeButton.classList.toggle('active', liveMode);
             liveModeButton.setAttribute('aria-pressed', String(liveMode));
+            liveModeButton.title = liveMode
+                ? 'Live web data ON (Google Search grounding). Click to turn off.'
+                : 'Toggle live web data (Google Search grounding)';
             if (liveMode && mode === 'image') setMode('chat');
             if (mode !== 'image') {
                 messageInput.placeholder = liveMode
                     ? 'Ask about news, prices, weather, scores... (live web)'
                     : 'Ask anything, or describe an image...';
             }
-            if (liveMode) showToast('Live web mode on: answers will use Google Search.');
+            if (liveMode) {
+                if (!apiKey) {
+                    showToast('Live mode needs a Gemini API key for Google Search grounding. Add it in settings.');
+                } else {
+                    showToast(chatProvider === 'groq'
+                        ? 'Live web on: using Gemini Google Search grounding (Groq stays for normal chat).'
+                        : 'Live web mode on: answers will use Google Search grounding.');
+                }
+            }
         }
 
         function resetChat() {
@@ -1498,8 +1679,12 @@
         async function sendMessage() {
             const text = messageInput.value.trim();
             if ((!text && !attachments.length) || isStreaming) return;
-            // Image generation is keyless; chat needs a Gemini key.
-            if (mode === 'chat' && !apiKey) { openKeyGate(); return; }
+            // Image generation is keyless; chat needs provider key (Live needs Gemini key).
+            if (mode === 'chat') {
+                if (liveMode && !apiKey) { openKeyGate(); showToast('Live mode needs a Gemini key for Google Search grounding.'); return; }
+                if (!liveMode && chatProvider === 'groq' && !groqApiKey) { openKeyGate(); return; }
+                if (!liveMode && chatProvider !== 'groq' && !apiKey) { openKeyGate(); return; }
+            }
 
             const files = attachments.splice(0);
             renderAttachments();
@@ -1526,12 +1711,14 @@
                     renderImages(bubble, [result]);
                 } else {
                     let ragSources = [];
-                    const modelParts = parts.map((p) => (p.text ? { ...p } : p));
+                    let ragContext = '';
+                    // Keep Gemini-native part shape (inline_data) for Gemini; Groq converter handles it too.
+                    const modelParts = parts.map((p) => ({ ...p }));
                     if (text && ragDocs.length) {
                         const rag = retrieveContext(text);
                         if (rag.context) {
                             ragSources = rag.sources;
-                            modelParts[0] = { text: buildRagPrompt(text, rag.context) };
+                            ragContext = buildRagSystemText(rag.context);
                             showToast(`Using knowledge base: ${ragSources.join(', ')}`);
                         }
                     }
@@ -1542,8 +1729,12 @@
                     let grounding = null;
                     const streamNode = document.createTextNode('');
                     bubble.appendChild(streamNode);
-                    if (liveMode) showToast('Fetching live web data...');
-                    for await (const event of streamReply(history, { live: liveMode })) {
+                    if (liveMode) {
+                        showToast(chatProvider === 'groq'
+                            ? 'Live mode: using Gemini Google Search grounding (real-time web)...'
+                            : 'Fetching live web data...');
+                    }
+                    for await (const event of streamReply(history, { live: liveMode, ragContext })) {
                         if (event.grounding) { grounding = event.grounding; continue; }
                         if (!event.text) continue;
                         if (bubble.classList.contains('loading')) bubble.classList.remove('loading');
@@ -1714,6 +1905,7 @@
         }
         loadRag();
         renderRag();
+        updateBrand();
         messageInput.focus();
     </script>
 </body>

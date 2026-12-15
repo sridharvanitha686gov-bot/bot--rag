@@ -1018,8 +1018,11 @@
                         const json = JSON.parse(payload);
                         const candidate = json.candidates?.[0];
                         const parts = candidate?.content?.parts ?? [];
-                        const text = parts.filter((p) => p.text && !p.thought).map((p) => p.text).join('');
-                        if (candidate?.groundingMetadata) grounding = normalizeGrounding(candidate.groundingMetadata);
+                        const text = parts.filter((p) => typeof p.text === 'string' && !p.thought).map((p) => p.text).join('');
+                        if (candidate?.groundingMetadata) {
+                            const nextGrounding = normalizeGrounding(candidate.groundingMetadata);
+                            if (nextGrounding) grounding = nextGrounding;
+                        }
                         if (text) yield { text };
                     } catch { /* skip partial events */ }
                 }
@@ -1567,8 +1570,18 @@
                                 ? `<p class="grounding-queries">Searches: ${grounding.queries.map((q) => escapeHtml(q)).join(' ? ')}</p>`
                                 : '';
                             extras.push(`<div class="grounding-sources"><p class="grounding-sources-title">Live sources</p><div class="grounding-links">${links}</div>${queries}</div>`);
+                        } else if (liveMode) {
+                            extras.push('<div class="rag-used">Live mode was on, but Google Search did not return source links for this answer.</div>');
                         }
                         bubble.innerHTML = renderMarkdown(full) + extras.join('');
+                        bubble.style.whiteSpace = 'normal';
+                    } else if (grounding?.sources?.length) {
+                        const links = grounding.sources.map((s) => {
+                            const title = escapeHtml(s.title || s.uri);
+                            return `<a class="grounding-link" href="${escapeHtml(s.uri)}" target="_blank" rel="noopener noreferrer"><span>${title}</span></a>`;
+                        }).join('');
+                        bubble.innerHTML = '<p>I found live sources, but no text summary was returned.</p>'
+                            + `<div class="grounding-sources"><p class="grounding-sources-title">Live sources</p><div class="grounding-links">${links}</div></div>`;
                         bubble.style.whiteSpace = 'normal';
                     } else {
                         bubble.textContent = '(empty response)';

@@ -16,6 +16,7 @@ If port 5173 is already taken on your machine, 5174 works the same way.
 
 - Streaming chat with **Gemini** or **Groq**, with markdown, copy, timestamps, and auto-scroll.
 - **Live web mode:** toggle **Live** to ground answers with Google Search (Gemini grounding) for current news/prices/weather/scores, with source links. Live always uses Gemini grounding, even when Groq is selected for normal chat.
+- **Browser search (no API key):** click **Browser** to open the typed question in a new browser tab with Google results. Every user question also gets a **Search in browser** link.
 - Attach images/PDFs/text files to a message (button, drag-and-drop, or paste), up to 8 files / 10 MB each.
 - Image generation with a model picker, aspect ratio, and 1K/2K size controls.
 - **RAG (knowledge base):** add your documents/notes, and the app retrieves the most relevant chunks locally to ground chat answers on them (with cited source names).
@@ -57,6 +58,12 @@ Paid models (need a key with credits): Nano Banana 3 / 2.1, 3.1 Flash Lite Image
 
 - **"A valid API key is required"** means a non-key value was stored as the image key (for example a model name). The app validates `sk_` keys on save, drops invalid stored values, and retries on the free endpoint automatically.
 - Keys must start with `sk_`. `pk_` app keys and model names are rejected by the image API.
+
+## Browser search (no API)
+
+Click **Browser** in the composer, or the **Search in browser (no key)** starter chip, to open search results for the current question in a new tab. Every user message also has a **Search in browser** link.
+
+This is a plain browser link (`https://www.google.com/search?q=...`), so it needs no API key and makes no model/API request. The app does not read or summarize the results page automatically; the browser displays it for you. Use **Live** above when you want the model itself to answer from grounded web sources.
 
 ## Chat / Live web data
 

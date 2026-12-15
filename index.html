@@ -321,6 +321,13 @@
         .tool-button .material-symbols-outlined { font-size: 18px; }
         .tool-button.active { color: #fff; border-color: transparent; background: linear-gradient(135deg, var(--indigo), var(--violet)); }
         .live-button.active { background: linear-gradient(135deg, #059669, #0ea5e9); }
+        .web-button:hover { color: #1d4ed8; border-color: #bfdbfe; background: #eff6ff; }
+        .message-search-link {
+            display: inline-flex; align-items: center; gap: 4px; margin-top: 5px;
+            font-size: 0.68rem; font-weight: 600; color: #1d4ed8; text-decoration: none;
+        }
+        .message-search-link:hover { text-decoration: underline; }
+        .message-search-link .material-symbols-outlined { font-size: 13px; }
         .live-badge {
             display: inline-flex; align-items: center; gap: 5px; margin-top: 8px; padding: 4px 8px;
             font-size: 0.68rem; font-weight: 600; color: #047857; background: #ecfdf5;
@@ -527,12 +534,13 @@
                 <section class="welcome" id="welcome">
                     <div class="welcome-orb" aria-hidden="true"><span class="material-symbols-outlined">auto_awesome</span></div>
                     <h1>How can I help?</h1>
-                                        <p>Chat, drop in files, generate images, ground answers in your <strong>Knowledge base</strong>, or turn on <strong>Live</strong> for real-time web data.</p>
+                                        <p>Chat, drop in files, generate images, ground answers in your <strong>Knowledge base</strong>, turn on <strong>Live</strong> for grounded web data, or open any question in your browser search without an API key.</p>
                     <div class="chips">
                         <button class="chip" type="button" data-prompt="Explain quantum computing in simple terms.">Explain a concept</button>
                         <button class="chip" type="button" data-prompt="Write a Python function that reverses a string, with a short explanation.">Write some code</button>
                         <button class="chip" type="button" data-mode="image" data-prompt="A futuristic city at sunset, cinematic lighting, highly detailed.">Generate an image</button>
                         <button class="chip" type="button" data-action="live" data-prompt="What are the latest AI news headlines today? Give sources.">Live web search</button>
+                        <button class="chip" type="button" data-action="browser" data-prompt="latest AI news headlines today">Search in browser (no key)</button>
                         <button class="chip" type="button" data-action="rag">Use my documents</button>
                     </div>
                 </section>
@@ -552,6 +560,9 @@
                 </button>
                 <button class="tool-button live-button" id="liveModeButton" type="button" aria-pressed="false" title="Toggle live web data (Google Search grounding)">
                     <span class="material-symbols-outlined" aria-hidden="true">travel_explore</span>Live
+                </button>
+                <button class="tool-button web-button" id="browserSearchButton" type="button" title="Open this question in browser search (no API key)">
+                    <span class="material-symbols-outlined" aria-hidden="true">public</span>Browser
                 </button>
                 <div class="image-options" id="imageOptions" hidden>
                     <label class="visually-hidden" for="imageModelSelect">Image model</label>
@@ -660,6 +671,7 @@
         const IMAGE_KEY_STORAGE = 'kce_pollinations_key';
         const IMAGE_MODEL_STORAGE = 'kce_image_model';
         const CHAT_MODEL = 'gemini-2.5-flash';
+        const BROWSER_SEARCH_BASE = 'https://www.google.com/search?q=';
         const GROQ_DEFAULT_MODEL = 'llama-3.3-70b-versatile';
         const GROQ_ENDPOINT = 'https://api.groq.com/openai/v1/chat/completions';
         const MAX_HISTORY_MESSAGES = 20;
@@ -700,6 +712,8 @@
         const fileInput = document.getElementById('fileInput');
         const attachButton = document.getElementById('attachButton');
         const imageModeButton = document.getElementById('imageModeButton');
+        const liveModeButton = document.getElementById('liveModeButton');
+        const browserSearchButton = document.getElementById('browserSearchButton');
         const imageOptions = document.getElementById('imageOptions');
         const imageModelSelect = document.getElementById('imageModelSelect');
         const aspectSelect = document.getElementById('aspectSelect');
@@ -813,6 +827,46 @@
             messageInput.style.height = Math.min(messageInput.scrollHeight, 120) + 'px';
         }
 
+        // Keyless browser search: no API call, no API key. It only opens a search
+        // results page in a new browser tab for the question the user typed.
+        function browserSearchUrl(query) {
+            return BROWSER_SEARCH_BASE + encodeURIComponent(query);
+        }
+
+        function createBrowserSearchLink(query) {
+            const q = String(query || '').trim();
+            if (!q) return null;
+            const link = document.createElement('a');
+            link.className = 'message-search-link';
+            link.href = browserSearchUrl(q);
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+            link.title = 'Open this search in your browser (no API key)';
+            link.innerHTML = '<span class="material-symbols-outlined" aria-hidden="true">public</span>Search in browser';
+            return link;
+        }
+
+        function currentBrowserQuery() {
+            const typed = messageInput.value.trim();
+            if (typed) return typed;
+            const lastUser = [...history].reverse().find((msg) => msg.role === 'user');
+            return (lastUser?.parts || [])
+                .filter((part) => typeof part.text === 'string')
+                .map((part) => part.text)
+                .join('\n')
+                .trim();
+        }
+
+        function openBrowserSearch(query) {
+            const q = String(query ?? currentBrowserQuery()).trim();
+            if (!q) {
+                showToast('Type a question first, then click Browser to search it.');
+                messageInput.focus();
+                return;
+            }
+            window.open(browserSearchUrl(q), '_blank', 'noopener,noreferrer');
+        }
+
         function addMessage(text, role, files = []) {
             const row = document.createElement('div');
             row.className = `message ${role}-message`;
@@ -857,6 +911,11 @@
             bubble.className = 'message-bubble';
             bubble.textContent = text;
             col.appendChild(bubble);
+
+            if (role === 'user') {
+                const searchLink = createBrowserSearchLink(text);
+                if (searchLink) col.appendChild(searchLink);
+            }
 
             if (role === 'bot') {
                 const actions = document.createElement('div');
@@ -1793,7 +1852,15 @@
                     bubble.append(document.createElement('br'), settings);
                     bubble.style.whiteSpace = 'normal';
                 }
-                if (mode === 'chat') history.pop(); // drop the unanswered user turn
+                if (mode === 'chat') {
+                    // Keyless escape hatch: let the user run the failed query in their browser.
+                    const searchLink = createBrowserSearchLink(currentBrowserQuery());
+                    if (searchLink) {
+                        bubble.append(document.createElement('br'), searchLink);
+                        bubble.style.whiteSpace = 'normal';
+                    }
+                    history.pop(); // drop the unanswered user turn
+                }
             } finally {
                 isStreaming = false;
                 sendButton.disabled = false;
@@ -1819,6 +1886,7 @@
         fileInput.addEventListener('change', (e) => { addFiles(e.target.files); fileInput.value = ''; });
         imageModeButton.addEventListener('click', () => setMode(mode === 'image' ? 'chat' : 'image'));
         liveModeButton.addEventListener('click', () => setLiveMode(!liveMode));
+        browserSearchButton.addEventListener('click', () => openBrowserSearch());
         imageModelSelect.addEventListener('change', () => {
             imageModel = imageModelSelect.value || DEFAULT_IMAGE_MODEL;
             try { localStorage.setItem(IMAGE_MODEL_STORAGE, imageModel); } catch { /* ignore */ }
@@ -1841,6 +1909,12 @@
                 setLiveMode(true);
                 messageInput.value = chip.dataset.prompt || chip.textContent;
                 sendMessage();
+                return;
+            }
+            if (chip.dataset.action === 'browser') {
+                messageInput.value = chip.dataset.prompt || chip.textContent;
+                autoGrow();
+                openBrowserSearch(messageInput.value);
                 return;
             }
             if (chip.dataset.mode) setMode(chip.dataset.mode);
